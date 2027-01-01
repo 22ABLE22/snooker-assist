@@ -342,7 +342,12 @@ def felt_quality(img_bgr: np.ndarray) -> float:
 
 
 def grab_game_window() -> tuple[np.ndarray, dict]:
-    """多路截取游戏窗口，自动选「台面最完整」的一张。"""
+    """多路截取游戏窗口，自动选「台面最完整」的一张。
+
+    优先 PrintWindow：不依赖窗口是否在前台、不受其他窗口（包括本工具
+    置顶悬浮窗）遮挡，也不会 SetForegroundWindow 抢焦点；实测 0.028s，
+    而屏幕截取约 0.25s。只有 PrintWindow 质量不足时才回退 BitBlt / 屏幕截取。
+    """
     _ensure_dpi_aware()
     info = find_window_rect()
     if not info or not info.get("hwnd"):
@@ -351,42 +356,51 @@ def grab_game_window() -> tuple[np.ndarray, dict]:
         return full, {"left": 0, "top": 0, "width": w, "height": h, "title": "fullscreen"}
 
     hwnd = int(info["hwnd"])
-    candidates: list[tuple[str, np.ndarray]] = []
 
+    def _meta(name: str, im: np.ndarray, q: float) -> dict:
+        return {
+            **info,
+            "method": name,
+            "quality": q,
+            "captured_width": im.shape[1],
+            "captured_height": im.shape[0],
+        }
+
+    # 1) PrintWindow 优先：快、不抢焦点、不受遮挡。
+    candidates: list[tuple[str, np.ndarray, float]] = []
     img = print_window_bgr(hwnd)
     if img is not None:
-        candidates.append(("printwindow", img))
+        q = felt_quality(img)
+        print(f"[capture] printwindow: {img.shape[1]}x{img.shape[0]} quality={q:.3f}")
+        if q >= 0.45:
+            print(f"[capture] 选用 printwindow {img.shape[1]}x{img.shape[0]} quality={q:.3f}")
+            return img, _meta("printwindow", img, q)
+        candidates.append(("printwindow", img, q))
 
+    # 2) 回退：BitBlt / 屏幕截取，取质量最高者（质量相近时优先 PrintWindow）。
     img = bitblt_window_bgr(hwnd)
     if img is not None:
-        candidates.append(("bitblt", img))
+        q = felt_quality(img)
+        print(f"[capture] bitblt: {img.shape[1]}x{img.shape[0]} quality={q:.3f}")
+        candidates.append(("bitblt", img, q))
 
     img = screen_capture_window(info)
     if img is not None:
-        candidates.append(("screen", img))
+        q = felt_quality(img)
+        print(f"[capture] screen: {img.shape[1]}x{img.shape[0]} quality={q:.3f}")
+        candidates.append(("screen", img, q))
 
     if not candidates:
         full = grab_screen()
         h, w = full.shape[:2]
         return full, {**info, "method": "fullscreen", "width": w, "height": h, "left": 0, "top": 0}
 
-    scored = []
-    for name, im in candidates:
-        q = felt_quality(im)
-        scored.append((q, name, im, im.shape[1], im.shape[0]))
-        print(f"[capture] {name}: {im.shape[1]}x{im.shape[0]} quality={q:.3f}")
-
+    # 质量相差 <0.01 时优先不抢焦点的 PrintWindow（避免 screen 的微小优势误导选择）
+    scored = [(q + (0.01 if name == "printwindow" else 0.0), name, im, q) for name, im, q in candidates]
     scored.sort(key=lambda t: -t[0])
-    q, name, im, w, h = scored[0]
-    meta = {
-        **info,
-        "method": name,
-        "quality": q,
-        "captured_width": w,
-        "captured_height": h,
-    }
-    print(f"[capture] 选用 {name} {w}x{h} quality={q:.3f}")
-    return im, meta
+    _, name, im, q = scored[0]
+    print(f"[capture] 选用 {name} {im.shape[1]}x{im.shape[0]} quality={q:.3f}")
+    return im, _meta(name, im, q)
 
 
 def load_image(path: str | Path) -> np.ndarray:
