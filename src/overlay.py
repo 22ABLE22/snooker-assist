@@ -166,6 +166,8 @@ class OverlayApp:
         self.calib_rect: list[float] = [0.1, 0.1, 0.8, 0.8]  # x,y,w,h 像素
         self._drag_edge: str | None = None
         self._img_size = (1, 1)
+        self._lock_aspect: float | None = None
+        self._lock_warned = False
         self._load_felt_lock()
 
         self.root = tk.Tk()
@@ -370,14 +372,19 @@ class OverlayApp:
             self._redraw()
 
     def _load_felt_lock(self) -> None:
+        self._lock_aspect = None
         try:
             if FELT_LOCK_PATH.exists():
                 data = json.loads(FELT_LOCK_PATH.read_text(encoding="utf-8"))
                 rel = data.get("rel")
                 if rel and len(rel) == 4:
                     self.felt_lock = tuple(float(v) for v in rel)
+                w, h = data.get("img_w"), data.get("img_h")
+                if w and h and float(w) > 0 and float(h) > 0:
+                    self._lock_aspect = float(w) / float(h)
         except Exception:
             self.felt_lock = None
+            self._lock_aspect = None
 
     def _save_felt_lock(self) -> None:
         W, H = self._img_size
@@ -398,6 +405,19 @@ class OverlayApp:
     def _felt_from_lock(self, W: int, H: int) -> tuple[int, int, int, int] | None:
         if not self.felt_lock:
             return None
+        # 锁定存的是相对坐标，但只在画面布局一致时有效。旧锁若来自全屏截图
+        # （如 2560x1440）而当前是窗口截图（如 1369x830），宽高比不同，
+        # 直接套用会把台面框错位并裁掉贴边球 → 忽略旧锁，回退自动检测。
+        if self._lock_aspect and W > 0 and H > 0:
+            cur = W / float(H)
+            if abs(cur - self._lock_aspect) / self._lock_aspect > 0.03:
+                if not self._lock_warned:
+                    self._lock_warned = True
+                    print(
+                        f"[warn] 台面锁定宽高比 {self._lock_aspect:.3f} 与当前截图 "
+                        f"{cur:.3f} 不一致，已忽略旧锁并回退自动检测（F6 可清除旧锁）"
+                    )
+                return None
         rx, ry, rw, rh = self.felt_lock
         return (int(rx * W), int(ry * H), int(rw * W), int(rh * H))
 

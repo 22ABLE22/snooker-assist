@@ -88,6 +88,7 @@ class PathPlan:
     target_pos: tuple[float, float] | None = None
     pocket_pos: tuple[float, float] | None = None
     score: float = 0.0  # 越小越优先
+    purpose: str = ""  # "pot" | "escape"；空=按 kind 旧推断（兼容手工构造）
 
     @property
     def n_cushions(self) -> int:
@@ -95,6 +96,10 @@ class PathPlan:
 
     @property
     def is_pot(self) -> bool:
+        # 注意：进球与解球都用 kind="direct"（直接进球 / 直接解球），
+        # 不能仅凭 kind 判断，否则解球直线会被误标成进球。
+        if self.purpose:
+            return self.purpose == "pot"
         return self.kind in ("direct", "cue_bank_pot", "object_bank", "plant")
 
 
@@ -620,6 +625,7 @@ def plan_direct_cue_to_target(
         length=_path_length(pts),
         target_color="",
         target_index=-1,
+        purpose="escape",
         notes=["直线解球：白球直接打向目标球心方向"],
     )
 
@@ -655,6 +661,7 @@ def plan_cue_bank(
         length=_path_length(pts),
         target_color="",
         target_index=-1,
+        purpose="escape",
         notes=notes,
     )
 
@@ -692,6 +699,7 @@ def plan_object_bank(
         length=_path_length(pts),
         target_color="",
         target_index=-1,
+        purpose="pot",
         notes=notes,
     )
 
@@ -1134,6 +1142,7 @@ def find_pot_paths(
                     length=_path_length(pts),
                     target_color=target_color,
                     target_index=ti,
+                    purpose="pot",
                     notes=["直接进球", note_bag],
                     target_pos=t,
                     pocket_pos=pk,
@@ -1168,6 +1177,7 @@ def find_pot_paths(
                         length=_path_length(pts),
                         target_color=target_color,
                         target_index=ti,
+                        purpose="pot",
                         notes=[f"吃库{'→'.join(seq)}后进球", f"袋口#{pi}"],
                         target_pos=t,
                         pocket_pos=pk,
@@ -1259,6 +1269,7 @@ def find_pot_paths(
                     length=_path_length(pts),
                     target_color=target_color,
                     target_index=ti,
+                    purpose="pot",
                     notes=["红传红/组合球", f"袋口#{pi}"],
                     # 评分用「入袋球」B 到袋口的距离
                     target_pos=B,

@@ -481,6 +481,28 @@ def test_measured_aspect_override():
     print("OK measured aspect override")
 
 
+def test_escape_plan_not_pot():
+    """解球 direct 与进球 direct 同名 kind，is_pot 必须区分，避免摘要误标成进球。"""
+    from geometry import find_escape_paths_ranked, find_pot_paths
+
+    r = 0.015
+    direct_esc = plan_direct_cue_to_target((0.2, 0.5), (0.8, 0.5), r)
+    assert not direct_esc.is_pot, "直接解球不应被标成进球"
+    bank_esc = plan_cue_bank((0.2, 0.5), (0.8, 0.5), ["left"], r)
+    assert bank_esc is not None and not bank_esc.is_pot, "吃库解球不应被标成进球"
+
+    esc = find_escape_paths_ranked(
+        (0.2, 0.5), [(0.8, 0.5)], "red", [], r, max_cushions=1
+    )
+    assert esc and all(not p.is_pot for p in esc), [(p.kind, p.is_pot) for p in esc]
+
+    pots = find_pot_paths(
+        (0.2, 0.5), [(0.8, 0.5)], [(0.5, 0.0)], "red", [], r, include_object_bank=False
+    )
+    assert pots and all(p.is_pot for p in pots), [(p.kind, p.is_pot) for p in pots]
+    print("OK escape plans is_pot=False / pot plans is_pot=True")
+
+
 def main():
     test_reflect_point()
     test_one_cushion_angle()
@@ -502,6 +524,7 @@ def main():
     test_corner_aim_offset()
     test_middle_pocket_rail_angle()
     test_measured_aspect_override()
+    test_escape_plan_not_pot()
     # 最终段被挡
     from geometry import find_pot_paths as _fp
 
