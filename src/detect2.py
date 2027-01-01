@@ -800,6 +800,13 @@ def detect_balls_v2(
         conf = float(min(0.99, max(conf, ev_conf * 0.9)))
         # 用局部色彩距离加权精修球心（限幅，防止被库边拖走）
         cx, cy = _refine_by_response(d, px, py, r_est)
+        # 精修球心后重新采样颜色/置信度：峰位可能落在瞄准线/辅助圈上，
+        # 颜色会偏向邻近色（实测白球旁灰色瞄准圈被标成 pink）；以最终球心为准。
+        lab_ref, _vstd_ref = _inner_stats(lab, vplane, cx, cy, r_est, frac=0.30)
+        if lab_ref is not None:
+            color, conf = classify_lab(lab_ref, felt_lab)
+            conf = float(min(0.99, max(conf, ev_conf * 0.9)))
+            lab_med = lab_ref
         balls.append(
             Ball2(
                 x=float(cx), y=float(cy), r=float(r_est), color=color, conf=float(conf),

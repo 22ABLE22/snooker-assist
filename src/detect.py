@@ -33,7 +33,12 @@ import cv2
 import numpy as np
 
 import detect2 as _d2
-from config import BALL_RADIUS_FIX_SCALE, BALL_RADIUS_PX, POCKET_DRAW_RADIUS_RATIO
+from config import (
+    BALL_PLAY_CLAMP_TOL_RATIO,
+    BALL_RADIUS_FIX_SCALE,
+    BALL_RADIUS_PX,
+    POCKET_DRAW_RADIUS_RATIO,
+)
 
 # 本帧识别到的台泥颜色名（旧接口需要；新引擎目前按绿色台呢定位）
 _CLOTH_NAME = "green"
@@ -220,6 +225,8 @@ def analyze_frame(
     # （BALL_RADIUS_SCALE / BALL_CENTER_BIAS_* 是**旧引擎** detect_legacy 的补偿项，
     #   新引擎不使用；新引擎的修正是 BALL_RADIUS_FIX_SCALE，见其说明）
     _finalize_ball_radius(balls)
+    # 一张台面只有一颗白球：重复 cue（瞄准辅助圈/幽灵球）只保留置信度最高者
+    balls = _keep_single_cue(balls)
 
     # 夹进球心可及范围，满足 geometry 的镜面前提（见函数说明）
     _clamp_balls_into_play_area(balls, felt_img)
@@ -336,6 +343,7 @@ def analyze_frames(
     ]
 
     _finalize_ball_radius(balls)
+    balls = _keep_single_cue(balls)
     _clamp_balls_into_play_area(balls, felt_img)
 
     return TableState(
@@ -379,6 +387,19 @@ def _finalize_ball_radius(balls: list[Ball]) -> None:
             b.r = float(b.r) * s
 
 
+def _keep_single_cue(balls: list[Ball]) -> list[Ball]:
+    """一张台面只有一颗白球：重复的 cue 只保留置信度最高的一颗。
+
+    瞄准态下游戏会在白球旁绘制灰色辅助圈/幽灵球，检测器可能把它也判成
+    一颗 cue（实测白球旁 28px 处的灰白圆盘）。真实白球唯一，多余 cue 剔除。
+    """
+    cues = [b for b in balls if b.color == "cue"]
+    if len(cues) <= 1:
+        return balls
+    best = max(cues, key=lambda b: float(b.score))
+    return [b for b in balls if b.color != "cue" or b is best]
+
+
 def _clamp_balls_into_play_area(balls: list[Ball], felt: tuple[int, int, int, int]) -> None:
     """把球心夹进「球心可及范围」，保证满足 geometry 的镜面前提。
 
@@ -391,6 +412,10 @@ def _clamp_balls_into_play_area(balls: list[Ball], felt: tuple[int, int, int, in
     直接内缩 felt_rect 会连带把贴库球裁出检测范围（实测丢球），
     所以改为**只夹球心**：检测范围不变，仅把输出坐标夹进合法区间。
     夹取量 ≤3px，相对台面短边 0.5%，对瞄准角的影响 < 0.3°。
+
+    但越界超过容差（默认 0.5R）的候选不是贴库球的测量误差，而是库边/球杆/
+    瞄准线等误检（实测误检球心距库边仅 5.3px，远小于半径 15.15px）——
+    这类候选直接剔除，不再夹进合法范围伪装成贴库球。
     """
     if not balls:
         return
@@ -400,11 +425,18 @@ def _clamp_balls_into_play_area(balls: list[Ball], felt: tuple[int, int, int, in
         return
     lo_x, hi_x = r, fw - r
     lo_y, hi_y = r, fh - r
+    if hi_x <= lo_x or hi_y <= lo_y:
+        return
+    tol = r * float(BALL_PLAY_CLAMP_TOL_RATIO)
+    kept: list[Ball] = []
     for b in balls:
-        if hi_x > lo_x:
-            b.x = float(min(max(b.x, lo_x), hi_x))
-        if hi_y > lo_y:
-            b.y = float(min(max(b.y, lo_y), hi_y))
+        if (b.x < lo_x - tol or b.x > hi_x + tol
+                or b.y < lo_y - tol or b.y > hi_y + tol):
+            continue
+        b.x = float(min(max(b.x, lo_x), hi_x))
+        b.y = float(min(max(b.y, lo_y), hi_y))
+        kept.append(b)
+    balls[:] = kept
 
 
 def _pockets_from_debug(

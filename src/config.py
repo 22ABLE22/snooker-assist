@@ -67,6 +67,9 @@ BALL_RADIUS_SCALE = 1.1
 #
 # 设为 1.0 即关闭修正（退回修正前行为）。
 BALL_RADIUS_FIX_SCALE = 0.8816
+# 球心越界容差 / 球半径：球心超出比赛区超过该容差即视为误检剔除；
+# 仅对贴库球约 3px 的测量误差保留夹取（实测误检球心距库边仅 5.3px << 半径 15.15px）。
+BALL_PLAY_CLAMP_TOL_RATIO = 0.5
 # 球心像素偏移（相对检测值）。阴影把中心拉向右下时，可试 (-0.5, -0.5)
 BALL_CENTER_BIAS_X = 0.6
 BALL_CENTER_BIAS_Y = 0.6
