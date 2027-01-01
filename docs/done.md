@@ -462,3 +462,23 @@ samples/
   recognize_12frames/          12 帧真实样本 + 识别结果 + 打分表
   evidence/                    关键证据图（满台 22 颗、找回的贴库球等）
 ```
+
+---
+
+## 2026-01-01 稳健性与性能改进（P1–P4）
+
+- **P1 采集**：`capture.grab_game_window` 优先 PrintWindow（质量 ≥0.45 直接采用），
+  质量不足才回退 BitBlt/screen；5 帧采集 1.41s→0.17s，不抢焦点，也不受悬浮窗自身遮挡。
+- **P2 误检防护**：
+  * `detect2` 球心精修后重新采样颜色/置信度；
+  * `detect._keep_single_cue` 一张台面只保留置信度最高的一颗白球；
+  * `detect._clamp_balls_into_play_area` 球心越界超过 0.5R 直接剔除（不再夹进合法范围）。
+  * 回归：15:35 瞄准态 23 球帧恢复 21 球；新增 `tests/test_guards.py`。
+- **P3 F10 重算**：overlay 缓存最近连拍帧，F10 换目标立即重算（约 1.3s），
+  不再要求再按 F8/F9。
+- **P4 绿球球心**：`detect._refine_green_centers` 用 Lab 亮度径向梯度做稳健圆拟合
+  （3 次迭代、离群剔除、半径 ±15% / 位移 ≤0.3R / 点数 ≥80 才接受）；
+  sample / full_rack / 实时帧均稳定精修；`test_detect.py` 增至 240 项断言。
+- **验证**：`test_geometry` / `test_pockets`(51) / `test_fusion_cue`(22) /
+  `test_detect`(240) / `test_guards` / `dev/verify_integration`(12 帧) 全过；
+  现场单人练习模式 5 帧融合 21 球，F8≈1.9s、F9≈1.8s、F10≈1.3s。

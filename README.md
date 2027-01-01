@@ -45,7 +45,7 @@ python src\main.py analyze "path\to\shot.png" --target red --both
 | **F7** | 校准台面：拖四边或点「左/右/上/下」微调，再按 F7 锁定 |
 | **F8** | 截图分析（优先进球，其次解球） |
 | **F9** | 只分析进球 |
-| **F10** | 切换目标球（红→黄→绿→棕→蓝→粉→黑） |
+| **F10** | 切换目标球（红→黄→绿→棕→蓝→粉→黑），立即用缓存帧重算 |
 | **F11** | 显示 / 隐藏标注 |
 | **Esc** | 退出 |
 
@@ -108,7 +108,7 @@ python src\main.py calibrate                   # 标定说明
 * 球心按置信度加权平均 → 噪声按 √N 衰减；
 * 第 1 帧取半径，后续帧复用 → 单帧耗时 1.1s → **0.26s**。
 
-`config.FUSION_FRAMES` 控制帧数（1=关闭，5=默认约 2.1s，12≈3.7s）。
+`config.FUSION_FRAMES` 控制帧数（1=关闭，5=默认约 1.7s）。
 **边界**：能治「偶发干扰」（出现 1~2 帧），治不了「每帧都在的错误」。
 
 实测：12 帧离线 + 实时连续抓取，球数/半径/颜色分布**完全一致**；
@@ -116,8 +116,7 @@ python src\main.py calibrate                   # 标定说明
 
 **用户已确认**：「现在球体检测很准确」（球半径标定、白球检出、中袋瞄准点、
 多帧融合均获认可，并各有回归测试护栏）。
-已知残留：**绿球**色相与台呢重合，球心偏差约 4.5px，改进方向见
-[docs/todo.md](docs/todo.md) P0-3。
+已知残留：**绿球**色相与台呢重合，置信度偏低（≈0.90）；球心已用 **Lab 亮度边缘稳健圆拟合** 精修（见 [docs/done.md](docs/done.md)）。
 
 详见 [docs/DETECT2_NOTES.md](docs/DETECT2_NOTES.md) 与 [docs/done.md](docs/done.md)。
 
@@ -169,7 +168,7 @@ output/          运行产物（截图、标注、felt_lock.json）
 
 ```powershell
 python tests\test_geometry.py          # 几何与规则单测
-python tests\test_detect.py            # 识别回归（12 帧样本，216 项断言）
+python tests\test_detect.py            # 识别回归（12 帧样本，240 项断言）
 python dev\verify_integration.py       # 识别全链路（接口/检测/合规/几何/锁定模式）
 python dev\live_stability.py           # 实时连续抓取稳定性（需游戏窗口可见）
 python dev\compare_frames.py           # 新旧坐标系贴库合规性对比
@@ -180,11 +179,11 @@ python dev\compare_frames.py           # 新旧坐标系贴库合规性对比
 
 ## 已知限制
 
-- **单次分析约 2.2s**（识别 1.1s + 几何 1.1s），在放宽后的 8s 预算内。
-  若需更快可缓存上一帧半径（球台不变时半径恒定）。
+- **单次分析约 1.7–2.0s**（5 帧融合；PrintWindow 优先采集约 0.17s + 识别/几何约 1.5s），在 8s 预算内。
+  F10 换目标复用缓存帧约 1.3s，无需重新截图。
 - **仅支持绿色台呢定位**：新引擎的 `find_felt` 色相窗写死 40~88。
   旧实现的多色皮肤自动识别（`FELT_CLOTH_MODE`）尚未移植，见 `docs/todo.md` P0-2。
-- **绿球置信度偏低**（≈0.85）：与台呢同色，分类裕度天然小；位置与判定正确。
+- **绿球置信度偏低**（≈0.90）：与台呢同色，分类裕度天然小；球心已用 Lab 亮度边缘圆拟合精修。
 - **悬浮窗与窗口的坐标对齐**在非 100% DPI 下可能有整体偏移，见 `docs/todo.md` P0-1。
 - 不建模加塞 / 高低杆引起的吃库角变化
 - 中袋袋口几何为近似（袋心位置已精确）
