@@ -29,6 +29,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+import math
+
 import cv2
 import numpy as np
 
@@ -227,6 +229,8 @@ def analyze_frame(
     _finalize_ball_radius(balls)
     # 一张台面只有一颗白球：重复 cue（瞄准辅助圈/幽灵球）只保留置信度最高者
     balls = _keep_single_cue(balls)
+    # 绿球与台呢同色，用 Lab 亮度边缘圆拟合精修球心
+    _refine_green_centers(img_bgr, balls, felt_img)
 
     # 夹进球心可及范围，满足 geometry 的镜面前提（见函数说明）
     _clamp_balls_into_play_area(balls, felt_img)
@@ -344,6 +348,7 @@ def analyze_frames(
 
     _finalize_ball_radius(balls)
     balls = _keep_single_cue(balls)
+    _refine_green_centers(imgs[0], balls, felt_img)
     _clamp_balls_into_play_area(balls, felt_img)
 
     return TableState(
@@ -398,6 +403,126 @@ def _keep_single_cue(balls: list[Ball]) -> list[Ball]:
         return balls
     best = max(cues, key=lambda b: float(b.score))
     return [b for b in balls if b.color != "cue" or b is best]
+
+
+def _sample_bilinear(img: np.ndarray, xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
+    """双线性采样单通道图（坐标可为亚像素）。"""
+    h, w = img.shape[:2]
+    x0 = np.floor(xs).astype(np.int32)
+    y0 = np.floor(ys).astype(np.int32)
+    x1 = np.clip(x0 + 1, 0, w - 1)
+    y1 = np.clip(y0 + 1, 0, h - 1)
+    x0 = np.clip(x0, 0, w - 1)
+    y0 = np.clip(y0, 0, h - 1)
+    wx = xs - np.floor(xs)
+    wy = ys - np.floor(ys)
+    return (
+        img[y0, x0] * (1 - wx) * (1 - wy)
+        + img[y0, x1] * wx * (1 - wy)
+        + img[y1, x0] * (1 - wx) * wy
+        + img[y1, x1] * wx * wy
+    )
+
+
+def _fit_circle_ls(pts: np.ndarray):
+    """最小二乘圆拟合，返回 (cx, cy, r)；退化返回 None。"""
+    x = pts[:, 0]
+    y = pts[:, 1]
+    A = np.column_stack([x, y, np.ones_like(x)])
+    b = x * x + y * y
+    sol, *_ = np.linalg.lstsq(A, b, rcond=None)
+    cx, cy = sol[0] / 2.0, sol[1] / 2.0
+    r2 = sol[2] + cx * cx + cy * cy
+    if r2 <= 0:
+        return None
+    return float(cx), float(cy), float(np.sqrt(r2))
+
+
+def _refine_green_centers(
+    img_bgr: np.ndarray, balls: list[Ball], felt: tuple[int, int, int, int]
+) -> None:
+    """用 Lab 亮度边缘的稳健圆拟合精修绿球球心。
+
+    绿球色相与台呢重合，色相掩码看不见它；但球体有高光/阴影，
+    Lab 亮度在球缘处有清晰的径向梯度。以当前球心为起点逐角度找亮度
+    梯度峰（抛物线亚像素），做稳健最小二乘圆拟合，迭代 3 次。
+    只接受拟合半径与当前半径一致（±15%）、球心移动 ≤0.3R、点数足够的结果；
+    失败则保留原值，不影响其它颜色。
+    """
+    greens = [b for b in balls if b.color == "green"]
+    if not greens:
+        return
+    fx, fy, _fw, _fh = felt
+    lab = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2LAB)
+    L = cv2.GaussianBlur(lab[:, :, 0].astype(np.float32), (0, 0), 0.8)
+    ang = np.linspace(0.0, 2.0 * np.pi, 360, endpoint=False)
+    ca, sa = np.cos(ang), np.sin(ang)
+    for b in greens:
+        cx, cy = fx + b.x, fy + b.y
+        R = float(b.r)
+        if R <= 2:
+            continue
+        rs = np.arange(0.55 * R, 1.5 * R, 0.25, dtype=np.float32)
+        if len(rs) < 8:
+            continue
+        lo = max(0, int(0.7 * R / 0.25) - int(0.55 * R / 0.25))
+        lo = min(lo, len(rs) - 2)
+        hi = len(rs) - 1
+        cur = (float(cx), float(cy), R)
+        npts = 0
+        for _ in range(3):
+            fcx, fcy, _fR = cur
+            xs = fcx + ca[:, None] * rs[None, :]
+            ys = fcy + sa[:, None] * rs[None, :]
+            vals = _sample_bilinear(L, xs, ys)
+            grad = np.abs(np.gradient(vals, rs, axis=1))
+            pts = []
+            for i in range(len(ang)):
+                seg = grad[i, lo:hi]
+                if seg.size == 0:
+                    continue
+                j = int(np.argmax(seg)) + lo
+                if j <= 0 or j >= len(rs) - 1:
+                    continue
+                g0, g1, g2 = grad[i, j - 1], grad[i, j], grad[i, j + 1]
+                den = g0 - 2.0 * g1 + g2
+                off = 0.5 * (g0 - g2) / den if abs(den) > 1e-6 else 0.0
+                off = max(-1.0, min(1.0, off))
+                re = float(rs[j] + off * 0.25)
+                if 0.65 * R < re < 1.35 * R:
+                    pts.append((fcx + ca[i] * re, fcy + sa[i] * re))
+            if len(pts) < 80:
+                cur = None
+                break
+            pts_arr = np.asarray(pts, dtype=np.float64)
+            sel = np.ones(len(pts_arr), dtype=bool)
+            fit = None
+            for _k in range(2):
+                fit = _fit_circle_ls(pts_arr[sel])
+                if fit is None:
+                    break
+                qx, qy, _qr = fit
+                dist = np.hypot(pts_arr[:, 0] - qx, pts_arr[:, 1] - qy)
+                med = float(np.median(dist[sel]))
+                new_sel = (dist > med * 0.88) & (dist < med * 1.12)
+                if int(new_sel.sum()) < 60:
+                    break
+                sel = new_sel
+            fit = _fit_circle_ls(pts_arr[sel])
+            if fit is None:
+                cur = None
+                break
+            cur = fit
+            npts = int(sel.sum())
+        if cur is None or npts < 80:
+            continue
+        nx, ny, nr = cur
+        if not (0.85 * R <= nr <= 1.15 * R):
+            continue
+        if math.hypot(nx - cx, ny - cy) > 0.3 * R:
+            continue
+        b.x = float(nx - fx)
+        b.y = float(ny - fy)
 
 
 def _clamp_balls_into_play_area(balls: list[Ball], felt: tuple[int, int, int, int]) -> None:

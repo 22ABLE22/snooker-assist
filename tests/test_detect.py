@@ -122,6 +122,13 @@ def main() -> int:
         check(len(st2.balls) == len(st.balls),
               f"{tag}: 引擎 {len(st2.balls)} 颗 vs 接口层 {len(st.balls)} 颗")
 
+        # 8. 绿球球心精修（Lab 亮度边缘圆拟合）：应稳定在精修参考点附近
+        greens = [b for b in st.balls if b.color == "green"]
+        if greens:
+            gx, gy = greens[0].x, greens[0].y
+            check(abs(gx - 692.42) <= 1.0 and abs(gy - 323.91) <= 1.0,
+                  f"{tag}: 绿球球心 ({gx:.1f},{gy:.1f}) 偏离精修参考 (692.4,323.9)")
+
     print()
     if _fail:
         print(f"失败 {len(_fail)} 项，通过 {_pass} 项")
