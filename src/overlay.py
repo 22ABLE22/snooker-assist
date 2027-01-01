@@ -168,6 +168,9 @@ class OverlayApp:
         self._img_size = (1, 1)
         self._lock_aspect: float | None = None
         self._lock_warned = False
+        # F10 换目标时复用最近一次连拍帧重算，不再重新截图
+        self._last_frames: list = []
+        self._last_meta: dict = {}
         self._load_felt_lock()
 
         self.root = tk.Tk()
@@ -302,8 +305,12 @@ class OverlayApp:
     def on_cycle_target(self) -> None:
         self.target_idx = (self.target_idx + 1) % len(TARGET_COLORS)
         self.status = f"目标={self.target_color}"
-        self._redraw()
-        # 若已有最近截图思路：直接重分析需新截图；这里只改目标，下次 F8/F9 生效
+        if self._last_frames:
+            # 用最近一次连拍帧直接重算（不再截图），换目标立即出结果
+            self._analyze_cached()
+        else:
+            self._redraw()
+            # 还没有任何截图：下次 F8/F9 生效
 
     def on_toggle(self) -> None:
         self.show = not self.show
@@ -319,6 +326,8 @@ class OverlayApp:
         """F6：清除台面锁定，恢复每次自动检测。"""
         self.felt_lock = None
         self.calib = False
+        self._last_frames = []
+        self._last_meta = {}
         self.click_through = True
         if self.hwnd:
             set_click_through(self.hwnd, True)
@@ -364,6 +373,8 @@ class OverlayApp:
         else:
             # 确认锁定
             self._save_felt_lock()
+            self._last_frames = []
+            self._last_meta = {}
             self.calib = False
             self.click_through = True
             if self.hwnd:
@@ -581,6 +592,17 @@ class OverlayApp:
             self.status = f"截图失败: {e}"
             self._draw_status()
             return
+        # 缓存最近一次连拍帧：F10 换目标时直接重算，无需重新截图
+        self._last_frames = list(frames)
+        self._last_meta = dict(meta or {})
+        self._analyze_cached()
+
+    def _analyze_cached(self) -> None:
+        frames = self._last_frames
+        if not frames:
+            return
+        img = frames[0]
+        meta = self._last_meta
         self._img_size = (img.shape[1], img.shape[0])
         felt_ov = self._felt_from_lock(img.shape[1], img.shape[0])
         lock_note = "台面锁定" if felt_ov else "台面自动"
@@ -606,7 +628,6 @@ class OverlayApp:
             self._redraw()
             return
         self.last_result = result
-        n = len(result.plans)
         best = result.plans[0] if result.plans else None
         cush = "-".join(best.cushions) if best and best.cushions else (best.kind if best else "-")
         sc = f"{best.score:.0f}" if best is not None else "-"
